@@ -332,6 +332,74 @@ def test_oee_direction_is_one_shared_definition_with_a_dead_band():
     print("PASS oee_direction: one shared WoW definition with a single dead-band")
 
 
+def test_biggest_lever_picks_the_largest_gap_not_the_lowest_component():
+    """THE 'component to fix first' contract, pinned directly.
+
+    biggest_lever is a mandatory shared helper — the OEE summary's 'biggest drag'
+    and the recovery read-model's 'biggest lever' both read it, so the dashboard
+    never names two different levers on one page. Its contract is deliberately
+    NOT 'the lowest raw component': it returns the component furthest below its
+    OWN world-class target (WORLD_CLASS_COMPONENTS), so closing that gap buys the
+    most. That is easy to 'simplify' into min(components) and silently invert the
+    answer, and the recovery tests exercise the composed read-model rather than
+    this ranking rule itself. Numbers are derived by hand from the targets.
+    """
+    # The targets this function ranks gaps against. Pinned so a change to them
+    # (which moves the lever on every OEE surface) has to change this test too.
+    assert ae.WORLD_CLASS_COMPONENTS == {"availability": 90, "performance": 95, "quality": 99}
+
+    # The docstring's own example: availability 90 is AT its 90 target (gap 0),
+    # performance 91 is 4 short of 95 (gap 4), quality 99 is AT 99 (gap 0). The
+    # lever is performance — the only one with a gap — even though its raw % is
+    # higher than availability's.
+    assert ae.biggest_lever({"availability": 90, "performance": 91, "quality": 99}) == "performance"
+
+    # The sharpest statement of 'not the lowest raw component'. Lowest raw here
+    # is availability (88), but the gaps are availability 90-88=2, performance
+    # 95-90=5, quality 99-98=1 — so the biggest gap, and the lever, is
+    # performance, NOT the lowest-scoring availability.
+    assert ae.biggest_lever({"availability": 88, "performance": 90, "quality": 98}) == "performance"
+
+    # A single clear laggard: availability 50 (gap 40) dwarfs performance (gap 0)
+    # and quality (gap 0).
+    assert ae.biggest_lever({"availability": 50, "performance": 95, "quality": 99}) == "availability"
+
+    # A missing component defaults to 0% (components.get(c, 0)) — a full gap to
+    # its target — so an absent availability is the lever over two at-target
+    # components present in the dict.
+    assert ae.biggest_lever({"performance": 95, "quality": 99}) == "availability"
+
+    print("PASS biggest_lever ranks by gap-to-own-target, not lowest raw component")
+
+
+def test_biggest_lever_is_none_when_nothing_is_below_target():
+    """No lever when every component is already at or above its world-class
+    target: the function returns None (gap must be strictly > 0), so a world-class
+    plant is not handed a spurious 'fix this' component. Mirrors the recovery
+    read-model's at_world_class -> biggest_lever is None."""
+    # Exactly at target on all three: every gap is 0 (not > 0) -> None.
+    assert ae.biggest_lever({"availability": 90, "performance": 95, "quality": 99}) is None
+    # Above target on all three: every gap is negative -> still None.
+    assert ae.biggest_lever({"availability": 95, "performance": 99, "quality": 100}) is None
+    print("PASS biggest_lever returns None when no component is below its target")
+
+
+def test_biggest_lever_breaks_a_tie_deterministically():
+    """When two or more components share the largest gap, the result is stable —
+    it never flickers between runs. max() over the targets dict keeps the first
+    key reaching the max in WORLD_CLASS_COMPONENTS order (availability, then
+    performance, then quality), so an equal 5-point gap on all three resolves to
+    availability. (test_recovery's tie case asserts the looser 'either is fine';
+    this pins the exact, reproducible choice the raw helper makes.)"""
+    # availability 85 (gap 5), performance 90 (gap 5), quality 94 (gap 5): all tie
+    # at 5; the earliest in target order wins.
+    assert ae.biggest_lever({"availability": 85, "performance": 90, "quality": 94}) == "availability"
+    # availability 95 (gap -5) vs performance 90 (gap 5) vs quality 94 (gap 5):
+    # the two tied gaps are performance and quality; performance comes first.
+    assert ae.biggest_lever({"availability": 95, "performance": 90, "quality": 94}) == "performance"
+    print("PASS biggest_lever breaks an equal-gap tie by target order, stably")
+
+
 def test_build_management_summary_empty_is_safe():
     s = ae.build_management_summary([], [], [], [])
     assert s["top_loss_reason"] == "No data" and s["worst_machine"] == "No data"
@@ -566,6 +634,9 @@ if __name__ == "__main__":
     test_management_summary_uses_pooled_not_averaged_oee()
     test_estimated_loss_value_uses_unit_rate_when_given()
     test_oee_direction_is_one_shared_definition_with_a_dead_band()
+    test_biggest_lever_picks_the_largest_gap_not_the_lowest_component()
+    test_biggest_lever_is_none_when_nothing_is_below_target()
+    test_biggest_lever_breaks_a_tie_deterministically()
     test_build_management_summary_empty_is_safe()
     test_build_smart_alerts_severity_and_dedup()
     test_build_smart_alerts_downtime_window_is_recent_not_caller_order()
